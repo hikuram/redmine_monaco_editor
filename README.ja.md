@@ -103,7 +103,7 @@ Redmineの設定がMarkdownでもTextileでも動きます。ツールバーの�
 - Redmine 6.1（Propshaft環境）
 - テキストフォーマット: Markdown / Textile のどちらも対応（「管理 > 設定 > 全般」で選択）
 - 表示言語: 日本語・英語に対応（Redmineのユーザー言語設定に自動で追従）
-- 同梱している Monaco Editor: v0.52.0（プラグインに同梱・完全オフラインで動作）
+- 移行対象の Monaco Editor: v0.58.0（ESM・本ソース版はビルドが必要）。Redmine 6.1 の動作確認実績は従来のAMD版に基づき、新版の統合動作は未確認。
 
 ## ディレクトリ構成
 
@@ -124,7 +124,7 @@ redmine_monaco_editor/
 │   ├── javascripts/monaco_editor.js # メインスクリプト
 │   └── stylesheets/monaco_editor.css
 ├── public_dist/                    # 素パス配信するアセット（init.rbが public/monaco_assets へ自動シンボリックリンク）
-│   ├── vs/                          # Monaco本体
+│   ├── monaco/0.58.0/               # Monaco ESMビルド成果物（npm run build で生成）
 │   └── textgrid/                    # 表ビルダーライブラリ（独立ESMモジュール）
 │       ├── src/                     #   ESM本体（src/index.js を import）
 │       ├── styles/                  #   CSS（自動で読み込まれる）
@@ -132,6 +132,8 @@ redmine_monaco_editor/
 │       ├── test/                    #   jsdomベース動作テスト
 │       ├── README.md / README.ja.md
 │       └── LICENSE (MIT)
+├── frontend/                       # ESM接続・ビルド設定
+├── package.json                    # 直接依存のバージョン固定
 ├── LICENSE
 └── README.md
 ```
@@ -156,11 +158,11 @@ Webサーバ（Puma / Passenger 等）を再起動します。
 <REDMINE_ROOT>/public/monaco_assets -> <REDMINE_ROOT>/plugins/redmine_monaco_editor/public_dist
 ```
 
-つまり**手動コピーは不要です。** これにより `vs/`（Monaco本体）と `textgrid/`（表ビルダーライブラリ）の両方が `/monaco_assets/` 配下で参照できるようになります。リンクは `public/monaco_assets` が存在しない場合のみ作成されるため、再起動を繰り返しても問題ありません。
+つまり**手動コピーは不要です。** これにより `monaco/`（Monaco本体）と `textgrid/`（表ビルダーライブラリ）の両方が `/monaco_assets/` 配下で参照できるようになります。リンクは `public/monaco_assets` が存在しない場合のみ作成されるため、再起動を繰り返しても問題ありません。
 
 ### 動作確認
 
-ブラウザでチケットやwikiの編集画面を開き、エディタがMonacoに変わっていれば成功です。`<host>/monaco_assets/vs/loader.js` に直接アクセスして200が返ることでも確認できます。
+ブラウザでチケットやwikiの編集画面を開き、エディタがMonacoに変わっていれば成功です。`<host>/monaco_assets/monaco/0.58.0/build-info.json` に直接アクセスして200が返ることでも確認できます。
 
 エディタが出ない場合は、手動でシンボリックリンクを張ってください。
 
@@ -183,4 +185,4 @@ ln -s <REDMINE_ROOT>/plugins/redmine_monaco_editor/public_dist \
 
 このプラグインは MIT ライセンスで公開しています。詳細は [LICENSE](LICENSE) を参照してください。
 
-なお `public_dist/vs/` に同梱している Monaco Editor は Microsoft による別ライセンス（MIT License）の成果物です。Monaco Editor の著作権・ライセンスは Microsoft に帰属します。
+Monaco Editor は Microsoft による別ライセンス（MIT License）の成果物です。ビルド時に npm パッケージから LICENSE と第三者ライセンス文書を `public_dist/monaco/<version>/` にコピーします。成果物と一緒に配布してください。

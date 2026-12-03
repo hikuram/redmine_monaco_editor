@@ -1,0 +1,6 @@
+{
+  "monaco": "0.58.0",
+  "vite": "7.3.7",
+  "entry": "monaco.js",
+  "css": "monaco.css"
+}

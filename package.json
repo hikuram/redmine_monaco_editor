@@ -1,0 +1,13 @@
+{
+  "name": "redmine-monaco-editor-build",
+  "version": "0.8.5",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "^20.19.0 || >=22.12.0" },
+  "scripts": {
+    "build": "node frontend/build.mjs",
+    "check": "node --check assets/javascripts/monaco_editor.js && node --check frontend/monaco-entry.js && node --check frontend/build.mjs && node --check frontend/vite.config.mjs"
+  },
+  "dependencies": { "monaco-editor": "0.58.0" },
+  "devDependencies": { "vite": "7.3.7" }
+}

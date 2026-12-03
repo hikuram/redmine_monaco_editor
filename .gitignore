@@ -1,7 +1,7 @@
 # ============================================================
 # Redmine Monaco Editor - .gitignore
 # ============================================================
-# 注意: public_dist/vs/（Monaco本体）はリポジトリに含める方針なので
+# 注意: public_dist/monaco/（Monaco本体）はリポジトリに含める方針なので
 #       ここでは除外しない。完全オフライン動作のために同梱している。
 
 # --- OS が生成するファイル ---
@@ -46,12 +46,13 @@ tmp/
 secrets.yml
 config/database.yml
 
-# --- Node 関連（開発時に使う場合のみ。配布物の vs/ は対象外） ---
+# --- Node 関連（開発時に使う場合のみ。配布物の monaco/ は対象外） ---
 node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
+.monaco-build/
+public_dist/monaco/*.previous/
 
 # --- その他の一時ファイル ---
 *.bak

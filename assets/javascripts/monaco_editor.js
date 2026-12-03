@@ -184,17 +184,16 @@
   }
 
   // ============================================================
-  // Monaco ローダー（public直下に配置したvsを参照）
+  // Monaco ESM: public_dist/monaco/<version>/ contains Vite output.
+  // The existing public/monaco_assets symlink serves JS, CSS and workers.
+  // Keep this version in sync with package.json (checked at build time).
   // ============================================================
-  // Monacoは内部で vs/loader.js → vs/editor/... と素のパスで大量の
-  // サブファイルを動的ロードする。Redmine 6のPropshaftはアセットを
-  // ハッシュ付きURL(/assets/...-<hash>.js)でしか配信しないため、
-  // Monacoのローダーとは相性が悪い（素パスは404になる）。
-  // そこで vs/ だけは public 直下（/monaco_assets/vs/）に配置し、
-  // Railsの静的ファイル配信で素パスのまま返す。
-  // この配置は entrypoint.sh が起動時に自動で行う。
+  var MONACO_VERSION = '0.58.0';
+  function getAssetRoot() {
+    return '/monaco_assets';
+  }
   function getMonacoBase() {
-    return '/monaco_assets/vs';
+    return getAssetRoot() + '/monaco/' + MONACO_VERSION;
   }
 
   // ============================================================
@@ -358,72 +357,52 @@
   }
 
 
+  // A shared promise prevents duplicate loads when Ajax replaces several fields
+  // before the module finishes loading. Fail closed: leave Redmine's textarea
+  // unchanged if the ESM bundle is absent or cannot be initialized.
+  var monacoLoadPromise = null;
+  var monacoLoadErrorLogged = false;
   function loadMonaco(callback) {
-    if (window.monaco) {
-      callback();
-      return;
-    }
-
-    var vsBase = getMonacoBase();
-
-    // AMD loader（同梱のloader.js）
-    var loaderScript = document.createElement('script');
-    loaderScript.src = vsBase + '/loader.js';
-    loaderScript.onload = function () {
-      require.config({ paths: { vs: vsBase } });
-      require(['vs/editor/editor.main'], function () {
-        // コードフェンス（```bash 等）内を言語別にハイライトするため、
-        // よく使う言語のトークナイザを事前ロードしておく。
-        // editor.main が basic-languages の全言語を「登録」済みなので、
-        // markdownの埋め込みハイライトはフェンス言語を解釈できる。
-        preloadFenceLanguages(function () {
-          callback();
-        });
+    if (!monacoLoadPromise) {
+      var base = getMonacoBase();
+      var cssPromise = new Promise(function (resolve, reject) {
+        var link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = base + '/monaco.css';
+        link.onload = resolve;
+        link.onerror = function () {
+          link.remove();
+          reject(new Error('Cannot load Monaco CSS: ' + link.href));
+        };
+        // Load upstream CSS before the plugin's custom CSS.
+        var pluginCss = document.querySelector('link[rel="stylesheet"][href*="monaco_editor"]');
+        if (pluginCss) { pluginCss.parentNode.insertBefore(link, pluginCss); }
+        else { document.head.appendChild(link); }
       });
-    };
-    document.head.appendChild(loaderScript);
-  }
-
-  // ============================================================
-  // コードフェンス用に主要言語のトークナイザを事前ロード
-  // ============================================================
-  function preloadFenceLanguages(done) {
-    // basic-languages 配下のモジュールを require して登録を確定させる。
-    // パスは vs/basic-languages/<lang>/<lang>
-    var langs = [
-      'shell', 'sql', 'yaml', 'python', 'perl', 'ruby',
-      'typescript', 'javascript', 'cpp', 'java', 'go', 'rust',
-      'html', 'css', 'ini', 'dockerfile', 'xml', 'php', 'powershell',
-      'lua', 'scala', 'kotlin', 'swift', 'r', 'dart'
-    ];
-    var modules = langs.map(function (l) {
-      return 'vs/basic-languages/' + l + '/' + l;
+      monacoLoadPromise = cssPromise.then(function () {
+        return import(base + '/monaco.js');
+      }).then(function (mod) {
+        if (mod.version !== MONACO_VERSION || !mod.monaco || !mod.monaco.editor || !mod.monaco.languages) {
+          throw new Error('Invalid or mismatched Monaco ESM bundle');
+        }
+        // Keep the existing integration interface. The bundle itself uses ESM.
+        var instance = mod.monaco;
+        window.monaco = instance;
+        registerMarkdownOutline(instance);
+        registerTextileLanguage(instance);
+        registerCustomThemes(instance);
+        registerMentionCompletion(instance);
+        registerMacroCompletion(instance);
+        registerWikiLinkCompletion(instance);
+        return instance;
+      });
+    }
+    return monacoLoadPromise.then(callback, function (error) {
+      if (!monacoLoadErrorLogged) {
+        monacoLoadErrorLogged = true;
+        console.error('[monaco_editor] ESM initialization failed; using Redmine editor:', error);
+      }
     });
-
-    try {
-      require(modules, function () {
-        registerLanguageAliases();
-        registerMarkdownOutline(window.monaco);
-        registerTextileLanguage(window.monaco);
-        registerCustomThemes(window.monaco);
-        registerMentionCompletion(window.monaco);
-        registerMacroCompletion(window.monaco);
-        registerWikiLinkCompletion(window.monaco);
-        done();
-      }, function () {
-        // 一部失敗しても続行（存在しない言語があっても無視）
-        registerLanguageAliases();
-        registerMarkdownOutline(window.monaco);
-        registerTextileLanguage(window.monaco);
-        registerCustomThemes(window.monaco);
-        registerMentionCompletion(window.monaco);
-        registerMacroCompletion(window.monaco);
-        registerWikiLinkCompletion(window.monaco);
-        done();
-      });
-    } catch (e) {
-      done();
-    }
   }
 
   // ============================================================
@@ -622,66 +601,7 @@
     // 既定テーマ(vs)のトークン色をそのまま使う（keyword=青, string=赤茶 等）。
   }
 
-  // ============================================================
-  // 言語エイリアスの補完
-  // ============================================================
-  // Monacoに無い別名（```bash 等）を、既存言語のトークナイザに割り当てる。
-  // 例: bash/zsh/console → shell と同じ扱いにする
-  function registerLanguageAliases() {
-    var monaco = window.monaco;
-    if (!monaco || aliasesRegistered) { return; }
-    aliasesRegistered = true;
-
-    // { 新しい言語ID: コピー元の既存言語ID }
-    var aliasMap = {
-      'bash': 'shell',
-      'zsh': 'shell',
-      'console': 'shell',
-      'sh-session': 'shell',
-      'shell-session': 'shell',
-      'yml': 'yaml',
-      'py': 'python',
-      'rb': 'ruby',
-      'ts': 'typescript',
-      'js': 'javascript',
-      'c++': 'cpp',
-      'golang': 'go',
-      'conf': 'ini',
-      'cfg': 'ini',
-      'dockerfile': 'dockerfile'
-    };
-
-    Object.keys(aliasMap).forEach(function (alias) {
-      var src = aliasMap[alias];
-
-      // すでに登録済みの言語IDならスキップ
-      var existing = monaco.languages.getLanguages().some(function (l) {
-        return l.id === alias;
-      });
-      if (existing) { return; }
-
-      try {
-        // 新しい言語IDを登録（拡張子等は付けず、フェンス言語名としてのみ使う）
-        monaco.languages.register({ id: alias });
-
-        // コピー元言語のMonarchトークナイザ設定を取得して同じものを適用する。
-        // 設定の直接取得APIは無いため、コピー元モジュールを require して
-        // そのlanguage/conf定義をセットする。
-        require(['vs/basic-languages/' + src + '/' + src], function (mod) {
-          try {
-            if (mod && mod.language) {
-              monaco.languages.setMonarchTokensProvider(alias, mod.language);
-            }
-            if (mod && mod.conf) {
-              monaco.languages.setLanguageConfiguration(alias, mod.conf);
-            }
-          } catch (e) { /* 失敗は無視 */ }
-        });
-      } catch (e) { /* 失敗は無視 */ }
-    });
-  }
-
-  var aliasesRegistered = false;
+  // Fence language aliases are registered in frontend/monaco-entry.js.
 
   // ============================================================
   // Markdown見出しのアウトライン（DocumentSymbolProvider）
@@ -1381,7 +1301,9 @@
 
     w.onDidShow(function () {
       // 描画とクラス付与の完了を待ってから判定する
-      setTimeout(ensureDetailsVisible, 0);
+      setTimeout(function () {
+        try { ensureDetailsVisible(); } catch (e) { /* optional UI */ }
+      }, 0);
     });
   }
 
@@ -2288,10 +2210,12 @@
 
     // textareaの直前に挿入し、textareaは隠す
     textarea.parentNode.insertBefore(wrapper, textarea);
-    textarea.classList.add('monaco-replaced');
+    // Hide the original textarea only after the editor was created successfully.
 
     // ---- Monaco インスタンス生成 ----
-    var editor = monacoInstance.editor.create(editorContainer, {
+    var editor;
+    try {
+      editor = monacoInstance.editor.create(editorContainer, {
       value: textarea.value,
       // Markdownは組み込みmarkdownモード（コードフェンス内も色分け）。
       // Textileは自前の簡易Monarch言語 'textile' で主要記法を色付け。
@@ -2355,7 +2279,13 @@
         // 各種マクロのアイコン横に出す説明（detail）を有効化
         showInlineDetails: true
       }
-    });
+      });
+    } catch (error) {
+      wrapper.remove();
+      console.error('[monaco_editor] editor creation failed; using Redmine editor:', error);
+      return;
+    }
+    textarea.classList.add('monaco-replaced');
 
     // Redmine tracks bubbled textarea change events to warn about unsaved edits.
     // Monaco's hidden IME textarea can emit change on blur after Japanese input,
@@ -2403,7 +2333,12 @@
     // Monacoは詳細パネルの開閉状態を内部に保持しており、初期状態だと
     // 畳まれていて documentation が見えないことがある。補完ウィジェットが
     // 開いた直後に「詳細を展開」コマンドを1回だけ実行して開いた状態にする。
-    setupSuggestDetailsExpand(editor);
+    try {
+      setupSuggestDetailsExpand(editor);
+    } catch (e) {
+      // Optional UI enhancement; Monaco internals can change across releases.
+      console.warn('[monaco_editor] suggestion details auto-expand unavailable:', e);
+    }
 
     // Monaco の変更をtextareaに反映（フォーム送信時に値が送られるよう）
     // syncingフラグで逆方向同期との相互ループを防ぐ。
@@ -4836,9 +4771,8 @@
     // モジュールを遅延ロードして API を初期化する（初回のみ）。
     function ensureApi() {
       if (apiPromise) { return apiPromise; }
-      // getMonacoBase() は '/monaco_assets/vs' を返すので、その親が
-      // アセットのルート。表ビルダーは /monaco_assets/textgrid/src/ に置く。
-      var assetRoot = getMonacoBase().replace(/\/vs$/, '');
+      // TextGrid remains independent of the versioned Monaco bundle.
+      var assetRoot = getAssetRoot();
       var moduleUrl = assetRoot + '/textgrid/src/index.js';
       apiPromise = import(moduleUrl).then(function (mod) {
         return mod.initTableBuilder({
@@ -8168,30 +8102,18 @@
   }
 
   function initEditors() {
-    // 個人設定で無効化されている場合は何もしない（純正エディタのまま）。
     if (!prefEnabled()) { return; }
-
-    loadMonaco(function () {
-      // Redmineのwikiエディタtextarea
-      // issue description, wiki pages, notes など
-      var selectors = [
-        'textarea.wiki-edit',
-        'textarea#issue_description',
-        'textarea#content_text',
-        'textarea.description'
-      ];
-
-      var found = [];
-      selectors.forEach(function (sel) {
-        document.querySelectorAll(sel).forEach(function (el) {
-          if (!el.classList.contains('monaco-replaced') && !found.includes(el)) {
-            found.push(el);
-          }
-        });
-      });
-
-      found.forEach(function (textarea) {
-        replaceTextarea(textarea, window.monaco);
+    var selector = 'textarea.wiki-edit, textarea#issue_description, textarea#content_text, textarea.description';
+    var candidates = Array.from(document.querySelectorAll(selector)).filter(function (el) {
+      return !el.classList.contains('monaco-replaced');
+    });
+    if (!candidates.length) { return; }
+    loadMonaco(function (instance) {
+      // Ajax may have removed/replaced the original fields while loading.
+      document.querySelectorAll(selector).forEach(function (textarea) {
+        if (!textarea.classList.contains('monaco-replaced') && textarea.isConnected) {
+          replaceTextarea(textarea, instance);
+        }
       });
     });
   }
