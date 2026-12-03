@@ -7609,19 +7609,26 @@
       rows.push(row);
     }
 
-    // 末尾の空行だけを落とす。途中の空行は表の空行として残す。
-    while (rows.length > 0) {
-      var last = rows[rows.length - 1];
-      var empty = !last || last.every(function (c) { return String(c || '').trim() === ''; });
-      if (!empty) { break; }
-      rows.pop();
+    // 閉じていない引用セルは、表として確実に解釈できない。
+    if (inQuotes) { return null; }
+
+    // コピー範囲の前後の空行だけを無視する。タブを含む空セル行は残す。
+    // 途中の区切りのない空行は、文章と表の混在を示す可能性がある。
+    function isBlankLine(r) {
+      return r.length === 1 && r[0].trim() === '';
     }
+    while (rows.length > 0 && isBlankLine(rows[rows.length - 1])) { rows.pop(); }
+    var first = 0;
+    while (first < rows.length && isBlankLine(rows[first])) { first++; }
+    rows = rows.slice(first);
 
+    // 単独の矩形TSV（全行が同じ列数、2行2列以上）だけを変換する。
+    // 文章と表が混在していたり列数が不揃いなら、通常のペーストに任せる。
     if (rows.length < 2) { return null; }
-
-    var maxColumns = 0;
-    rows.forEach(function (r) { if (r && r.length > maxColumns) { maxColumns = r.length; } });
-    if (maxColumns < 2) { return null; }
+    var columns = rows[0].length;
+    if (columns < 2 || !rows.every(function (r) { return r.length === columns; })) {
+      return null;
+    }
 
     return rows;
   }
@@ -7691,6 +7698,7 @@
     }
 
     var html = cd.getData('text/html');
+    var hasHtmlTable = false;
     if (html) {
       // プレーンテキストのTSVよりも、HTMLのテーブル構造を使った方が
       // セル内改行やエスケープ処理を正確に行える。
@@ -7698,6 +7706,7 @@
       temp.innerHTML = html.replace(/\r?\n/g, '');
 
       var tables = temp.querySelectorAll('table');
+      hasHtmlTable = tables.length > 0;
       // ペースト内容が単一のテーブルのみで構成されているかチェック
       if (tables.length === 1) {
         var clone = temp.cloneNode(true);
@@ -7745,10 +7754,10 @@
       }
     }
 
-    // 3. text/plain のTSVだけが来る場合も、Markdown/Textile表へ変換する。
-    // HTML表が使える場合は上の処理でreturnしているため、ここはフォールバック。
+    // 3. HTMLに表がない場合だけ、text/plain のTSVを表へ変換する。
+    // HTMLで単独の表ではないと判定した内容を、TSVとして再判定しない。
     var plain = cd.getData('text/plain');
-    var tsvRows = parseTsvRows(plain);
+    var tsvRows = hasHtmlTable ? null : parseTsvRows(plain);
     if (tsvRows) {
       var tsvTableText = tableRowsToMarkup(tsvRows, ctx.fmt);
       var tsvTableEnd = insertTableMarkup(ctx.editor, tsvTableText, 'paste-tsv-table');
