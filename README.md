@@ -103,7 +103,7 @@ Hover the inline blame hint for one second and a richer card pops up next to the
 - Redmine 6.1 (Propshaft environment)
 - Text formatting: both Markdown and Textile are supported (select under "Administration > Settings > General")
 - UI language: Japanese and English (follows the Redmine per-user language setting automatically)
-- Bundled Monaco Editor: v0.52.0 (shipped with the plugin; works fully offline)
+- Monaco target: v0.58.0 (ESM; build required for this source-only migration candidate). The existing Redmine 6.1 compatibility was verified with the prior AMD version; the new runtime still needs integration testing.
 
 ## Directory layout
 
@@ -124,7 +124,7 @@ redmine_monaco_editor/
 │   ├── javascripts/monaco_editor.js # Main script
 │   └── stylesheets/monaco_editor.css
 ├── public_dist/                    # Plain-path assets (init.rb auto-symlinks to public/monaco_assets)
-│   ├── vs/                          # Monaco itself
+│   ├── monaco/0.58.0/               # Generated Monaco ESM bundle (npm run build)
 │   └── textgrid/                    # Table builder library (standalone ESM module)
 │       ├── src/                     #   ESM body (import via src/index.js)
 │       ├── styles/                  #   CSS (loaded automatically)
@@ -132,6 +132,8 @@ redmine_monaco_editor/
 │       ├── test/                    #   jsdom-based tests
 │       ├── README.md / README.ja.md
 │       └── LICENSE (MIT)
+├── frontend/                       # ESM bridge and reproducible build configuration
+├── package.json                    # Pinned direct build dependencies
 ├── LICENSE
 └── README.md
 ```
@@ -156,11 +158,11 @@ On startup, the plugin's `init.rb` automatically creates a symlink so that the b
 <REDMINE_ROOT>/public/monaco_assets -> <REDMINE_ROOT>/plugins/redmine_monaco_editor/public_dist
 ```
 
-This means **no manual copy step is required.** Both `vs/` (Monaco) and `textgrid/` (table builder library) become reachable under `/monaco_assets/`. The symlink is created only when `public/monaco_assets` does not already exist, so it is safe to leave in place across restarts.
+This means **no manual copy step is required.** Both `monaco/` (Monaco) and `textgrid/` (table builder library) become reachable under `/monaco_assets/`. The symlink is created only when `public/monaco_assets` does not already exist, so it is safe to leave in place across restarts.
 
 ### Verify
 
-Open a ticket or wiki edit screen in your browser; if the editor has changed to Monaco, it worked. You can also confirm by accessing `<host>/monaco_assets/vs/loader.js` directly and getting a 200 response.
+Open a ticket or wiki edit screen in your browser; if the editor has changed to Monaco, it worked. You can also confirm by accessing `<host>/monaco_assets/monaco/0.58.0/build-info.json` directly and getting a 200 response.
 
 If the editor does not appear, create the symlink manually:
 
@@ -183,4 +185,4 @@ You'll be back to the default editor.
 
 This plugin is released under the MIT License. See [LICENSE](LICENSE) for details.
 
-Note that the Monaco Editor bundled under `public_dist/vs/` is a separate work by Microsoft under its own license (the MIT License). The copyright and license of Monaco Editor belong to Microsoft.
+Monaco Editor is a separate work by Microsoft under the MIT License. The build copies its LICENSE and third-party notices from the installed npm package into `public_dist/monaco/<version>/`. Distribute these notices together with the generated assets.
